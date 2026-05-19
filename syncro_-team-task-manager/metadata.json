@@ -1,0 +1,6 @@
+{
+  "name": "Syncro: Team Task Manager",
+  "description": "A high-performance full-stack task management platform for teams with real-time updates and role-based access control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

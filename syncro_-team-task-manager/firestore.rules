@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isMember(memberIds) {
+      return isSignedIn() && request.auth.uid in memberIds;
+    }
+
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Users Collection
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+               data.keys().size() == 4 &&
+               data.uid == request.auth.uid &&
+               data.role in ['admin', 'member'] &&
+               data.createdAt == request.time;
+      }
+
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidUser(incoming());
+      allow update: if isSignedIn() && request.auth.uid == userId && 
+                      incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL']);
+    }
+
+    // Projects Collection
+    match /projects/{projectId} {
+      function isValidProject(data) {
+        return data.keys().hasAll(['name', 'ownerId', 'memberIds', 'createdAt']) &&
+               data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+               data.ownerId == request.auth.uid &&
+               data.memberIds is list && data.memberIds.size() > 0 && data.memberIds.size() <= 100 &&
+               data.createdAt == request.time;
+      }
+
+      allow read: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+      allow create: if isSignedIn() && isValidProject(incoming());
+      allow update: if isSignedIn() && (
+        request.auth.uid == resource.data.ownerId && 
+        incoming().diff(existing()).affectedKeys().hasAny(['name', 'description', 'memberIds', 'updatedAt']) &&
+        incoming().updatedAt == request.time &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt
+      );
+      allow delete: if isSignedIn() && request.auth.uid == resource.data.ownerId;
+
+      // Tasks Subcollection
+      match /tasks/{taskId} {
+        function isValidTask(data) {
+          return data.keys().hasAll(['projectId', 'title', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+                 data.projectId == projectId &&
+                 data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+                 data.status in ['todo', 'in-progress', 'completed'] &&
+                 data.createdAt == request.time &&
+                 data.updatedAt == request.time &&
+                 data.createdBy == request.auth.uid;
+        }
+
+        allow read: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.memberIds;
+        allow create: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.memberIds && isValidTask(incoming());
+        allow update: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.memberIds && (
+          incoming().diff(existing()).affectedKeys().hasAny(['title', 'description', 'status', 'assigneeId', 'assigneeName', 'dueDate', 'priority', 'updatedAt']) &&
+          incoming().updatedAt == request.time &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdBy == existing().createdBy
+        );
+        allow delete: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.memberIds;
+      }
+    }
+
+    // Admin Helper (Optional, but good practice if roles exist)
+    function isAdmin() {
+      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+  }
+}
